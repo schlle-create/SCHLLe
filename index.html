@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SCHLLe word messenger 🩵</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:Arial,sans-serif;background:#eafaf9;color:#087e83}
+header{background:linear-gradient(120deg,#42d5ce,#159eaa);color:white;text-align:center;padding:25px}
+header h1{margin:0;font-size:30px}
+main{max-width:650px;margin:auto;padding:15px}
+.card{background:white;padding:20px;border-radius:20px;margin-bottom:18px;box-shadow:0 4px 15px #c5e9e6}
+input{width:100%;padding:13px;border:1px solid #b5e7e4;border-radius:12px;margin:7px 0;font-size:16px}
+button{background:#32c9c4;color:white;border:0;padding:13px;border-radius:12px;cursor:pointer;font-weight:bold}
+button:hover{background:#087e83}
+button:disabled{opacity:.55;cursor:not-allowed}
+.full{width:100%}.hidden{display:none}
+#messages{height:320px;overflow-y:auto;background:#e5faf8;padding:12px;border-radius:14px}
+.message{background:white;padding:12px;margin:8px 0;border-radius:13px;overflow-wrap:anywhere}
+.mine{background:#c9f4f0;margin-left:15%}
+.message small{display:block;color:#579c99;margin-top:5px}
+.send{display:flex;gap:8px}.send input{flex:1;min-width:0}
+.status{padding:10px;background:#e5faf8;border-radius:12px}
+footer{text-align:center;padding:20px}
+.note{font-size:13px;color:#579c99;line-height:1.45}
+</style>
+</head>
+<body>
+<header>
+<h1>🩵 SCHLLe</h1>
+<p>word messenger</p>
+<p>Your friends, your world ✨</p>
+</header>
+<main>
+<section class="card" id="login">
+<h2>Bienvenue 🩵</h2>
+<p>Choisis ton pseudo et crée une conversation ou rejoins celle de ton amie.</p>
+<input id="username" maxlength="24" placeholder="Ton pseudo" autocomplete="nickname">
+<input id="roomCode" maxlength="12" placeholder="Code de conversation (si tu en as un)">
+<button class="full" onclick="enter(true)">Créer une conversation</button>
+<button class="full" style="margin-top:8px;background:#159eaa" onclick="enter(false)">Rejoindre avec le code</button>
+<p class="note">Pour rejoindre la même conversation, partage le lien d'invitation ou le code avec ton amie.</p>
+</section>
+
+<section id="app" class="hidden">
+<div class="card">
+<h2>Salut <span id="myName"></span> ! 🩵</h2>
+<div class="status" id="connection">Connexion…</div>
+<p class="note">Conversation : <strong id="roomLabel"></strong></p>
+<input id="inviteLink" readonly aria-label="Lien d'invitation">
+<button class="full" onclick="copyInvite()">📋 Copier le lien d'invitation</button>
+<p id="inviteStatus" class="note"></p>
+</div>
+
+<div class="card">
+<h2>💬 Messagerie</h2>
+<div id="messages" aria-live="polite"></div>
+<div class="send">
+<input id="messageInput" maxlength="1000" placeholder="Écris un message..." onkeydown="if(event.key==='Enter')sendMessage()">
+<button onclick="sendMessage()">Envoyer</button>
+</div>
+<p class="note">Les messages sont transmis en direct lorsque le serveur est en ligne.</p>
+</div>
+<button class="full" onclick="logout()">Déconnexion</button>
+</section>
+</main>
+<footer>SCHLLe word messenger 🩵</footer>
+<script>
+let currentUser = "";
+let room = "";
+let socket = null;
+let reconnectTimer = null;
+
+const $ = id => document.getElementById(id);
+function makeRoomCode(){
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, b => chars[b % chars.length]).join("");
+}
+function enter(createNew){
+  const name = $("username").value.trim();
+  if(!name) return alert("Entre un pseudo !");
+  const supplied = $("roomCode").value.trim().toUpperCase();
+  if(createNew) room = makeRoomCode();
+  else {
+    if(!/^[A-Z0-9]{6,12}$/.test(supplied)) return alert("Entre un code de conversation valide.");
+    room = supplied;
+  }
+  currentUser = name.slice(0,24);
+  $("login").classList.add("hidden");
+  $("app").classList.remove("hidden");
+  $("myName").textContent = currentUser;
+  $("roomLabel").textContent = room;
+  const url = new URL(location.href);
+  url.searchParams.set("room", room);
+  history.replaceState({}, "", url);
+  $("inviteLink").value = url.href;
+  connect();
+}
+function connect(){
+  clearTimeout(reconnectTimer);
+  const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+  socket = new WebSocket(`${scheme}//${location.host}`);
+  socket.addEventListener("open", () => {
+    $("connection").textContent = "🟢 Connecté au serveur";
+    socket.send(JSON.stringify({type:"join", room, user:currentUser}));
+  });
+  socket.addEventListener("message", event => {
+    let data;
+    try { data = JSON.parse(event.data); } catch { return; }
+    if(data.type === "history"){
+      $("messages").replaceChildren();
+      data.messages.forEach(addMessage);
+    } else if(data.type === "message"){
+      addMessage(data.message);
+    } else if(data.type === "notice"){
+      $("connection").textContent = data.text;
+    }
+  });
+  socket.addEventListener("close", () => {
+    $("connection").textContent = "🔴 Déconnecté — nouvelle tentative…";
+    reconnectTimer = setTimeout(connect, 2500);
+  });
+  socket.addEventListener("error", () => socket.close());
+}
+function addMessage(msg){
+  const area = $("messages");
+  const div = document.createElement("div");
+  div.className = "message" + (msg.user === currentUser ? " mine" : "");
+  const name = document.createElement("b");
+  name.textContent = "🩵 " + msg.user;
+  const content = document.createElement("div");
+  content.textContent = msg.text;
+  const time = document.createElement("small");
+  time.textContent = new Date(msg.time).toLocaleString("fr-FR");
+  div.append(name, content, time);
+  area.appendChild(div);
+  area.scrollTop = area.scrollHeight;
+}
+function sendMessage(){
+  const input = $("messageInput");
+  const text = input.value.trim();
+  if(!text) return;
+  if(!socket || socket.readyState !== WebSocket.OPEN){
+    alert("Pas encore connecté au serveur. Réessaie dans quelques secondes.");
+    return;
+  }
+  socket.send(JSON.stringify({type:"message", room, user:currentUser, text}));
+  input.value = "";
+  input.focus();
+}
+async function copyInvite(){
+  try {
+    await navigator.clipboard.writeText($("inviteLink").value);
+    $("inviteStatus").textContent = "Lien copié ! Envoie-le à ton amie 🩵";
+  } catch {
+    $("inviteLink").select();
+    $("inviteStatus").textContent = "Sélectionne le lien puis copie-le.";
+  }
+}
+function logout(){
+  if(socket) socket.close();
+  clearTimeout(reconnectTimer);
+  const url = new URL(location.href);
+  url.searchParams.delete("room");
+  location.href = url.href;
+}
+const params = new URLSearchParams(location.search);
+const inviteRoom = params.get("room");
+if(inviteRoom){
+  $("roomCode").value = inviteRoom.toUpperCase();
+  $("username").focus();
+}
+</script>
+</body>
+</html>
